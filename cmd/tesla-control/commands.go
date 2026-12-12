@@ -132,6 +132,22 @@ func MinutesAfterMidnight(hoursAndMinutes string) (int32, error) {
 	return int32(60*hours + minutes), nil
 }
 
+// GetCelsius parses a temperature such as 22, 22C or 72F and returns it in Celsius. A temperature
+// without a unit is in Celsius.
+func GetCelsius(tempStr string) (float32, error) {
+	var degrees float32
+	var unit string
+	if n, err := fmt.Sscanf(tempStr, "%f%s", &degrees, &unit); err != nil && !(n == 1 && errors.Is(err, io.EOF)) {
+		return 0, fmt.Errorf("failed to parse temperature: format as 22, 22C or 72F")
+	}
+	if unit == "F" || unit == "f" {
+		degrees = (degrees - 32.0) * 5.0 / 9.0
+	} else if unit != "" && unit != "C" && unit != "c" {
+		return 0, fmt.Errorf("temperature units must be C or F")
+	}
+	return degrees, nil
+}
+
 // configureAndVerifyFlags verifies that c contains all the information required to execute a command.
 func configureFlags(c *cli.Config, commandName string, forceBLE bool) error {
 	info, ok := commands[commandName]
@@ -340,15 +356,9 @@ var commands = map[string]*Command{
 			{name: "TEMP", help: "Desired temperature (e.g., 70f or 21c; defaults to Celsius)"},
 		},
 		handler: func(ctx context.Context, _ *account.Account, car *vehicle.Vehicle, args map[string]string) error {
-			var degrees float32
-			var unit string
-			if _, err := fmt.Sscanf(args["TEMP"], "%f%s", &degrees, &unit); err != nil {
-				return fmt.Errorf("failed to parse temperature: format as 22C or 72F")
-			}
-			if unit == "F" || unit == "f" {
-				degrees = (degrees - 32.0) * 5.0 / 9.0
-			} else if unit != "C" && unit != "c" {
-				return fmt.Errorf("temperature units must be C or F")
+			degrees, err := GetCelsius(args["TEMP"])
+			if err != nil {
+				return err
 			}
 			return car.ChangeClimateTemp(ctx, degrees, degrees)
 		},
@@ -1126,6 +1136,39 @@ var commands = map[string]*Command{
 			return car.ParentalControlsClearPIN(ctx)
 		},
 	},
+	"pin-to-drive": {
+		help:             "Control PIN to Drive. Once a PIN is set, the vehicle keeps it until cleared and ignores any new PIN provided with 'on'.",
+		requiresAuth:     true,
+		requiresFleetAPI: true,
+		args: []Argument{
+			{name: "ACTION", help: "'on', 'off', or 'clear' (disables PIN to Drive and clears the stored PIN)"},
+		},
+		optional: []Argument{
+			{name: "PIN", help: "Four-digit PIN. Required for 'on'."},
+		},
+		handler: func(ctx context.Context, _ *account.Account, car *vehicle.Vehicle, args map[string]string) error {
+			pin, havePIN := args["PIN"]
+			switch strings.ToLower(args["ACTION"]) {
+			case "on":
+				if !havePIN {
+					return fmt.Errorf("'on' requires a PIN")
+				}
+				return car.SetPINToDrive(ctx, true, pin)
+			case "off":
+				if havePIN {
+					return fmt.Errorf("'off' does not accept a PIN")
+				}
+				return car.SetPINToDrive(ctx, false, "")
+			case "clear":
+				if havePIN {
+					return fmt.Errorf("'clear' does not accept a PIN")
+				}
+				return car.ClearPINToDrive(ctx)
+			default:
+				return fmt.Errorf("action must be 'on', 'off', or 'clear'")
+			}
+		},
+	},
 	"charging-schedule-add": {
 		help:             "Schedule charge for DAYS START_TIME-END_TIME at LATITUDE LONGITUDE. The END_TIME may be on the following day.",
 		requiresAuth:     true,
@@ -1219,9 +1262,8 @@ var commands = map[string]*Command{
 						return errors.New("expected numeric ID")
 					}
 					return car.RemoveChargeSchedule(ctx, id)
-				} else {
-					return errors.New("missing schedule ID")
 				}
+				return errors.New("missing schedule ID")
 			case "HOME":
 				home = true
 			case "WORK":
@@ -1323,9 +1365,8 @@ var commands = map[string]*Command{
 						return errors.New("expected numeric ID")
 					}
 					return car.RemovePreconditionSchedule(ctx, id)
-				} else {
-					return errors.New("missing schedule ID")
 				}
+				return errors.New("missing schedule ID")
 			case "HOME":
 				home = true
 			case "WORK":

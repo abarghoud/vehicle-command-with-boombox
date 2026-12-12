@@ -121,7 +121,7 @@ func New(oauthToken, userAgent string) (*Account, error) {
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("client provided malformed OAuth token")
 	}
-	payloadJSON, err := base64.RawStdEncoding.DecodeString(parts[1])
+	payloadJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
 		return nil, fmt.Errorf("client provided malformed OAuth token: %s (%s)", err, parts[1])
 	}
@@ -183,10 +183,13 @@ func (a *Account) Get(ctx context.Context, endpoint string) ([]byte, error) {
 		err := fmt.Errorf("http error when sending command to %s: %s", url, response.Status)
 		return nil, err
 	}
-	reader := io.LimitedReader{R: response.Body, N: connector.MaxResponseLength}
+	reader := io.LimitedReader{R: response.Body, N: connector.MaxResponseLength + 1}
 	body, err := io.ReadAll(&reader)
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > connector.MaxResponseLength {
+		return nil, fmt.Errorf("response exceeds maximum length")
 	}
 	log.Debug("Received: %s\n", body)
 	return body, err
